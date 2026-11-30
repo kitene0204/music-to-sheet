@@ -28,6 +28,7 @@ export const YouTubeInputPanel: React.FC<YouTubeInputPanelProps> = ({
   const [urlInput, setUrlInput] = useState('');
   const [clipPreset, setClipPreset] = useState<ClipPreset>('45');
   const [startSecInput, setStartSecInput] = useState('0');
+  const [endSecInput, setEndSecInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showTabCaptureFallback, setShowTabCaptureFallback] = useState(false);
@@ -115,7 +116,13 @@ export const YouTubeInputPanel: React.FC<YouTubeInputPanelProps> = ({
       }
 
       const startSec = Math.max(0, Number(startSecInput) || 0);
-      const maxDur = clipPreset === 'full' ? null : Number(clipPreset);
+      const parsedEnd = endSecInput.trim() !== '' ? Number(endSecInput) : NaN;
+      const maxDur =
+        Number.isFinite(parsedEnd) && parsedEnd > startSec
+          ? parsedEnd - startSec
+          : clipPreset === 'full'
+            ? null
+            : Number(clipPreset);
       const finalBuffer = sliceAudioBuffer(decoded, startSec, maxDur);
 
       setIsLoading(false);
@@ -308,7 +315,7 @@ export const YouTubeInputPanel: React.FC<YouTubeInputPanelProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5">
-            <label htmlFor="yt-start-sec">시작 위치(초):</label>
+            <label htmlFor="yt-start-sec">구간(초):</label>
             <input
               id="yt-start-sec"
               type="number"
@@ -318,6 +325,19 @@ export const YouTubeInputPanel: React.FC<YouTubeInputPanelProps> = ({
               onChange={(e) => setStartSecInput(e.target.value)}
               className="w-16 rounded-lg bg-[#111318] border border-white/10 px-2 py-0.5 text-xs text-zinc-100 font-mono focus:outline-none focus:border-amber-400"
             />
+            <span className="text-zinc-500">~</span>
+            <input
+              id="yt-end-sec"
+              type="number"
+              min={1}
+              max={900}
+              placeholder="자동"
+              value={endSecInput}
+              onChange={(e) => setEndSecInput(e.target.value)}
+              aria-label="끝 시간(초)"
+              className="w-16 rounded-lg bg-[#111318] border border-white/10 px-2 py-0.5 text-xs text-zinc-100 placeholder:text-zinc-500 font-mono focus:outline-none focus:border-amber-400"
+            />
+            <span className="text-zinc-500">초</span>
           </div>
 
           <span className="text-[11px] text-zinc-500">

@@ -133,13 +133,26 @@ export class MusicPlaybackEngine {
   public playAudioBuffer(
     buffer: AudioBuffer,
     fromSec = 0,
-    onProgress?: (currentSec: number, isPlaying: boolean) => void
+    onProgress?: (currentSec: number, isPlaying: boolean) => void,
+    rangeStartSec = 0,
+    rangeEndSec?: number
   ): void {
     this.stop();
     const ctx = this.ensureContext();
     this.onProgress = onProgress;
-    this.offsetSec = Math.max(0, Math.min(buffer.duration, fromSec));
-    this.totalDurationSec = buffer.duration;
+
+    const clampedStart = Math.max(0, Math.min(buffer.duration, rangeStartSec));
+    const clampedEnd = Math.max(
+      clampedStart + 0.1,
+      Math.min(buffer.duration, rangeEndSec ?? buffer.duration)
+    );
+    const segmentDuration = Math.max(0.1, clampedEnd - clampedStart);
+
+    this.offsetSec = Math.max(0, Math.min(segmentDuration, fromSec));
+    this.totalDurationSec = segmentDuration;
+
+    const absStart = clampedStart + this.offsetSec;
+    const remainingDur = Math.max(0.05, clampedEnd - absStart);
 
     const src = ctx.createBufferSource();
     src.buffer = buffer;
@@ -152,7 +165,7 @@ export class MusicPlaybackEngine {
     this.startCtxTime = startBase;
     this.isPlaying = true;
 
-    src.start(startBase, this.offsetSec);
+    src.start(startBase, absStart, remainingDur);
     this.activeSources.push(src);
     this.activeNodes.push(gain);
 

@@ -15,8 +15,9 @@ import {
 } from 'lucide-react';
 import type { AnalysisResult, ScoreNote, TranscriptionSettings } from './types/music';
 import { transcribeAudioBuffer } from './engine/audioTranscription';
+import { sliceAudioBuffer } from './engine/audioUtils';
 import { parseMidiFile } from './engine/midiParser';
-import { buildEngravedScore } from './engine/quantizer';
+import { buildEngravedScore, type TimeRange } from './engine/quantizer';
 import { DEMO_SAMPLES, synthesizeSampleAudioBuffer, type SampleSpec } from './engine/samples';
 import {
   exportToMidiBytes,
@@ -44,6 +45,7 @@ const DEFAULT_SETTINGS: TranscriptionSettings = {
 export default function App() {
   const [settings, setSettings] = useState<TranscriptionSettings>(DEFAULT_SETTINGS);
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
+  const [range, setRange] = useState<TimeRange>({ startSec: 0, endSec: 0 });
   const [customTitle, setCustomTitle] = useState<string>('');
   const [noteLabelMode, setNoteLabelMode] = useState<NoteLabelMode>('none');
 
@@ -75,22 +77,26 @@ export default function App() {
     setCurrentTimeSec(0);
   }, []);
 
-  // Build engraved score whenever analysis or engraving settings change
+  // Build engraved score whenever analysis, range, or engraving settings change
   const engravedScore = useMemo(() => {
     if (!analysis) return null;
-    const score = buildEngravedScore(analysis, settings);
+    const isTrimmed =
+      range.endSec > range.startSec &&
+      (range.startSec > 0.05 || range.endSec < analysis.durationSec - 0.15);
+    const score = buildEngravedScore(analysis, settings, isTrimmed ? range : undefined);
     if (customTitle.trim()) {
       score.title = customTitle.trim();
     }
     return score;
-  }, [analysis, settings, customTitle]);
+  }, [analysis, settings, range, customTitle]);
 
   const runAudioTranscription = useCallback(
     (
       buffer: AudioBuffer,
       title: string,
       sourceType: AnalysisResult['sourceType'],
-      targetSettings: TranscriptionSettings
+      targetSettings: TranscriptionSettings,
+      preserveRange?: TimeRange
     ) => {
       stopPlayback();
       setIsAnalyzing(true);
@@ -102,6 +108,17 @@ export default function App() {
         try {
           const result = transcribeAudioBuffer(buffer, title, sourceType, targetSettings);
           setAnalysis(result);
+          setRange(
+            preserveRange
+              ? {
+                  startSec: Math.max(0, Math.min(result.durationSec - 1, preserveRange.startSec)),
+                  endSec: Math.min(
+                    result.durationSec,
+                    Math.max(preserveRange.startSec + 1, preserveRange.endSec)
+                  ),
+                }
+              : { startSec: 0, endSec: result.durationSec }
+          );
           setCustomTitle(result.title);
           setPlaybackSource('score');
           setStatusMessage(null);
@@ -132,6 +149,7 @@ export default function App() {
         if (isMidi) {
           const midiResult = parseMidiFile(arrayBuffer, file.name);
           setAnalysis(midiResult);
+          setRange({ startSec: 0, endSec: midiResult.durationSec });
           setCustomTitle(midiResult.title);
           setSettings((prev) => ({
             ...prev,
@@ -229,6 +247,7 @@ export default function App() {
           setSettings(nextSettings);
           const result = transcribeAudioBuffer(buffer, sample.title, 'sample', nextSettings);
           setAnalysis(result);
+          setRange({ startSec: 0, endSec: result.durationSec });
           setCustomTitle(sample.title);
           setPlaybackSource('score');
         } catch (err) {
@@ -256,14 +275,85 @@ export default function App() {
           const title = customTitle || analysis.title;
           const sourceType = analysis.sourceType;
           reanalyzeTimerRef.current = window.setTimeout(() => {
-            runAudioTranscription(buf, title, sourceType, next);
+            runAudioTranscription(buf, title, sourceType, next, range);
           }, 180);
         }
         return next;
       });
     },
-    [analysis, customTitle, runAudioTranscription, stopPlayback]
+    [analysis, customTitle, range, runAudioTranscription, stopPlayback]
   );
+
+  const handleRangeChange = useCallback(
+    (startSec: number, endSec: number) => {
+      stopPlayback();
+      setRange({ startSec, endSec });
+    },
+    [stopPlayback]
+  );
+
+  const handleResetRange = useCallback(() => {
+    if (!analysis) return;
+    stopPlayback();
+    setRange({ startSec: 0, endSec: analysis.durationSec });
+  }, [analysis, stopPlayback]);
+
+  const handleReanalyzeRange = useCallback(() => {
+    if (!analysis?.audioBuffer) return;
+    const { startSec, endSec } = range;
+    if (endSec - startSec < 0.8) return;
+
+    stopPlayback();
+    setIsAnalyzing(true);
+    setErrorMsg(null);
+    setStatusMessage(
+      `선택 구간(${startSec.toFixed(1)}초 ~ ${endSec.toFixed(1)}초)을 정밀 재분석하는 중...`
+    );
+
+    window.setTimeout(() => {
+      try {
+        const slicedBuf = sliceAudioBuffer(analysis.audioBuffer!, startSec, endSec - startSec);
+        const segResult = transcribeAudioBuffer(
+          slicedBuf,
+          analysis.title,
+          analysis.sourceType,
+          settings
+        );
+
+        // Shift segment notes back to absolute song timestamps and merge cleanly
+        const shiftedSegmentNotes = segResult.notes.map((n, idx) => ({
+          ...n,
+          id: `seg-${Math.round(startSec * 10)}-${idx}`,
+          startSec: n.startSec + startSec,
+          endSec: Math.min(endSec, n.endSec + startSec),
+        }));
+
+        const outsideNotes = analysis.notes.filter(
+          (n) => n.endSec <= startSec + 0.02 || n.startSec >= endSec - 0.02
+        );
+        const mergedNotes = [...outsideNotes, ...shiftedSegmentNotes].sort(
+          (a, b) => a.startSec - b.startSec || a.midi - b.midi
+        );
+
+        setAnalysis((prev) =>
+          prev
+            ? {
+                ...prev,
+                detectedBpm: segResult.detectedBpm,
+                detectedKey: segResult.detectedKey,
+                notes: mergedNotes,
+              }
+            : prev
+        );
+      } catch (err) {
+        console.error(err);
+        setErrorMsg('선택 구간 재분석 중 오류가 발생했습니다.');
+      } finally {
+        setIsAnalyzing(false);
+        setStatusMessage(null);
+      }
+    }, 35);
+  }, [analysis, range, settings, stopPlayback]);
 
   const handleResetSettings = useCallback(() => {
     stopPlayback();
@@ -291,13 +381,19 @@ export default function App() {
       };
 
       if (src === 'original' && analysis?.audioBuffer) {
-        engine.playAudioBuffer(analysis.audioBuffer, startSec, onProgress);
+        engine.playAudioBuffer(
+          analysis.audioBuffer,
+          startSec,
+          onProgress,
+          range.startSec,
+          range.endSec
+        );
       } else {
         engine.playScore(engravedScore, startSec, onProgress);
       }
       setIsPlaying(true);
     },
-    [analysis, engravedScore, playbackSource]
+    [analysis, engravedScore, playbackSource, range]
   );
 
   const handleTogglePlay = useCallback(() => {
@@ -618,13 +714,19 @@ export default function App() {
               </div>
             </div>
 
-            {/* Waveform & Pitch Roll */}
+            {/* Waveform & Pitch Roll with Segment Range Selector */}
             <div className="no-print">
               <WaveformPianoRoll
                 analysis={analysis}
                 currentTimeSec={currentTimeSec}
                 totalDurationSec={engravedScore.totalDurationSec}
                 transpose={settings.transpose}
+                rangeStartSec={range.startSec}
+                rangeEndSec={range.endSec}
+                isAnalyzing={isAnalyzing}
+                onRangeChange={handleRangeChange}
+                onResetRange={handleResetRange}
+                onReanalyzeRange={handleReanalyzeRange}
                 onSeek={handleSeek}
               />
             </div>

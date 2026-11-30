@@ -322,12 +322,41 @@ export function resolveClefMode(
   return 'treble';
 }
 
+export interface TimeRange {
+  startSec: number;
+  endSec: number;
+}
+
 export function buildEngravedScore(
   analysis: AnalysisResult,
-  settings: TranscriptionSettings
+  settings: TranscriptionSettings,
+  range?: TimeRange
 ): EngravedScore {
   const bpm = settings.bpm === 'auto' ? analysis.detectedBpm : settings.bpm;
-  const transposedNotes = analysis.notes.map((n) => ({
+
+  // Apply optional [startSec, endSec] segment filter & clip notes to segment boundaries
+  const hasRange =
+    Boolean(range) &&
+    Number.isFinite(range!.startSec) &&
+    Number.isFinite(range!.endSec) &&
+    range!.endSec > range!.startSec;
+
+  const baseNotes: DetectedNote[] = hasRange
+    ? analysis.notes
+        .filter((n) => n.endSec > range!.startSec + 0.02 && n.startSec < range!.endSec - 0.02)
+        .map((n) => {
+          const clippedStart = Math.max(range!.startSec, n.startSec) - range!.startSec;
+          const clippedEnd = Math.min(range!.endSec, n.endSec) - range!.startSec;
+          return {
+            ...n,
+            startSec: clippedStart,
+            endSec: clippedEnd,
+          };
+        })
+        .filter((n) => n.endSec - n.startSec >= 0.04)
+    : analysis.notes;
+
+  const transposedNotes = baseNotes.map((n) => ({
     ...n,
     midi: n.midi + settings.transpose,
   }));
@@ -337,32 +366,32 @@ export function buildEngravedScore(
       ? detectKeySignature(transposedNotes)
       : settings.keySignature;
 
-  const resolvedClef = resolveClefMode(settings.clefMode, analysis.notes, settings.transpose);
+  const resolvedClef = resolveClefMode(settings.clefMode, baseNotes, settings.transpose);
   const ticksPerMeasure = getTicksPerMeasure(settings.timeSignature);
   const secPerTick = 60 / bpm / 4;
   const gridStep = settings.quantization === 16 ? 1 : settings.quantization === 8 ? 2 : 4;
 
   let trimOffsetSec = 0;
-  if (analysis.notes.length > 0) {
-    const firstStart = Math.min(...analysis.notes.map((n) => n.startSec));
+  if (baseNotes.length > 0) {
+    const firstStart = Math.min(...baseNotes.map((n) => n.startSec));
     const measureSec = ticksPerMeasure * secPerTick;
     if (firstStart > 0.15 && firstStart < measureSec) {
       if (firstStart < secPerTick * 2) {
         trimOffsetSec = firstStart;
       }
-    } else if (firstStart >= measureSec) {
+    } else if (!hasRange && firstStart >= measureSec) {
       trimOffsetSec = Math.floor(firstStart / measureSec) * measureSec;
     }
   }
 
   const shiftedNotes =
     trimOffsetSec > 0
-      ? analysis.notes.map((n) => ({
+      ? baseNotes.map((n) => ({
           ...n,
           startSec: Math.max(0, n.startSec - trimOffsetSec),
           endSec: Math.max(0.05, n.endSec - trimOffsetSec),
         }))
-      : analysis.notes;
+      : baseNotes;
 
   let trebleInput: DetectedNote[] = [];
   let bassInput: DetectedNote[] = [];
@@ -384,10 +413,17 @@ export function buildEngravedScore(
   const trebleChords = quantizeStaffNotes(trebleInput, secPerTick, gridStep, settings.transpose);
   const bassChords = quantizeStaffNotes(bassInput, secPerTick, gridStep, settings.transpose);
 
-  const maxEndTick = Math.max(
-    ticksPerMeasure,
-    trebleChords.reduce((m, c) => Math.max(m, c.endTick), 0),
-    bassChords.reduce((m, c) => Math.max(m, c.endTick), 0)
+  const rangeTicksCap = hasRange
+    ? Math.max(ticksPerMeasure, Math.ceil((range!.endSec - range!.startSec) / secPerTick))
+    : Infinity;
+
+  const maxEndTick = Math.min(
+    rangeTicksCap,
+    Math.max(
+      ticksPerMeasure,
+      trebleChords.reduce((m, c) => Math.max(m, c.endTick), 0),
+      bassChords.reduce((m, c) => Math.max(m, c.endTick), 0)
+    )
   );
   const numMeasures = Math.max(1, Math.min(64, Math.ceil(maxEndTick / ticksPerMeasure)));
 
