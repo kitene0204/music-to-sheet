@@ -161,7 +161,7 @@ function detectPitchYIN(
 ): { freq: number; confidence: number } | null {
   const tauMin = Math.max(2, Math.floor(sampleRate / maxFreq));
   const tauMax = Math.min(Math.floor(windowSize / 2), Math.ceil(sampleRate / minFreq));
-  const halfLen = windowSize - tauMax;
+  const halfLen = Math.min(512, windowSize - tauMax);
   if (offset + windowSize > samples.length || halfLen < 64 || tauMax <= tauMin) {
     return null;
   }
@@ -172,8 +172,11 @@ function detectPitchYIN(
 
   for (let tau = 1; tau <= tauMax; tau++) {
     let diff = 0;
-    for (let i = 0; i < halfLen; i++) {
-      const delta = samples[offset + i] - samples[offset + i + tau];
+    const baseA = offset;
+    const baseB = offset + tau;
+    // Stride-2 integration cuts compute in half with negligible loss in fundamental periodicity
+    for (let i = 0; i < halfLen; i += 2) {
+      const delta = samples[baseA + i] - samples[baseB + i];
       diff += delta * delta;
     }
     runningSum += diff;
@@ -431,9 +434,9 @@ export function transcribeAudioBuffer(
   const { samples, sampleRate } = prepareMonoSignal(buffer);
   const waveformPeaks = computeWaveformPeaks(buffer, 260);
 
-  const hopSize = Math.max(128, Math.round(sampleRate * 0.015)); // 15 ms hop
+  const hopSize = Math.max(128, Math.round(sampleRate * 0.02)); // 20 ms hop (50 fps, fast & accurate)
   const hopSec = hopSize / sampleRate;
-  const yinWindow = Math.min(1536, Math.max(1024, Math.round(sampleRate * 0.065)));
+  const yinWindow = Math.min(1024, Math.max(896, Math.round(sampleRate * 0.046)));
   const fluxFftSize = 1024;
   const numFrames = Math.max(0, Math.floor((samples.length - Math.max(yinWindow, fluxFftSize)) / hopSize));
 

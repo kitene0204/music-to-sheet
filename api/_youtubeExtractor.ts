@@ -62,7 +62,7 @@ export function extractYouTubeVideoId(input: string): string | null {
 }
 
 const MAX_DURATION_SEC = 900; // 15 minutes
-const PREFERRED_MAX_BYTES = 4_200_000;
+const SAFE_CHUNK_BYTES = 262_144; // 256 KB (YouTube IOS CDN allows cleanly; ~40s of HE-AAC audio with intact moov box)
 
 interface CandidateFormat {
   mime_type?: string;
@@ -71,7 +71,19 @@ interface CandidateFormat {
   has_audio?: boolean;
   has_video?: boolean;
   url?: string;
-  decipher: (player: unknown) => Promise<string> | string;
+}
+
+// Cache lightweight Innertube instance (retrieve_player: false avoids downloading 2MB player JS)
+let cachedYtPromise: Promise<Innertube> | null = null;
+
+function getInnertube(): Promise<Innertube> {
+  if (!cachedYtPromise) {
+    cachedYtPromise = Innertube.create({ retrieve_player: false }).catch((err) => {
+      cachedYtPromise = null;
+      throw err;
+    });
+  }
+  return cachedYtPromise;
 }
 
 export async function resolveYouTubeAudio(rawInput: string): Promise<ExtractedYouTubeAudio> {
@@ -84,71 +96,113 @@ export async function resolveYouTubeAudio(rawInput: string): Promise<ExtractedYo
     );
   }
 
-  const yt = await Innertube.create({ retrieve_player: true });
-  const clients = ['IOS', 'ANDROID', 'TV_EMBEDDED', 'WEB'] as const;
+  const yt = await getInnertube();
 
-  let lastReason = '';
+  try {
+    const info = await yt.getBasicInfo(videoId, { client: 'IOS' });
+    const status = info.playability_status?.status;
+    const reason = info.playability_status?.reason ?? '';
 
-  for (const client of clients) {
-    try {
-      const info = await yt.getBasicInfo(videoId, { client });
-      const status = info.playability_status?.status;
-      if (status && status !== 'OK') {
-        lastReason = info.playability_status?.reason ?? status;
-        continue;
-      }
-
-      const durationSec = Number(info.basic_info?.duration ?? 0);
-      if (durationSec > MAX_DURATION_SEC) {
-        throw new YouTubeExtractionError(
-          `영상이 너무 깁니다(${Math.round(durationSec / 60)}분). 15분 이하 영상 링크를 사용하거나 아래 '유튜브 탭 오디오 캡처'로 원하는 구간만 바로 채보해 보세요.`,
-          413,
-          'TOO_LONG'
-        );
-      }
-
-      const adaptive = (info.streaming_data?.adaptive_formats ?? []) as unknown as CandidateFormat[];
-      const audioFormats = adaptive.filter((f) => f.has_audio && !f.has_video);
-      if (audioFormats.length === 0) {
-        lastReason = 'No audio-only adaptive formats returned';
-        continue;
-      }
-
-      const mp4Formats = audioFormats.filter((f) => (f.mime_type ?? '').includes('audio/mp4'));
-      const pool = mp4Formats.length > 0 ? mp4Formats : audioFormats;
-
-      const sortedDesc = [...pool].sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0));
-      const underLimit = sortedDesc.find(
-        (f) => f.content_length && f.content_length <= PREFERRED_MAX_BYTES
+    if (status && status !== 'OK') {
+      throw new YouTubeExtractionError(
+        `유튜브 정책상 클라우드 서버 IP의 자동 추출이 제한되었습니다(${reason || status}). 아래 내장 플레이어의 '탭 오디오 캡처'를 사용하면 바로 채보할 수 있습니다.`,
+        403,
+        'YOUTUBE_BLOCKED'
       );
-      const chosen = underLimit ?? sortedDesc[sortedDesc.length - 1];
+    }
 
-      const streamUrl = await chosen.decipher(yt.session.player);
-      if (!streamUrl) {
-        lastReason = 'Could not decipher audio URL';
-        continue;
-      }
+    const durationSec = Number(info.basic_info?.duration ?? 0);
+    if (durationSec > MAX_DURATION_SEC) {
+      throw new YouTubeExtractionError(
+        `영상이 너무 깁니다(${Math.round(durationSec / 60)}분). 15분 이하 영상 링크를 사용하거나 아래 '탭 오디오 캡처'로 원하는 구간만 바로 채보해 보세요.`,
+        413,
+        'TOO_LONG'
+      );
+    }
 
-      const rawMime = (chosen.mime_type ?? 'audio/mp4').split(';')[0].trim();
+    const adaptive = (info.streaming_data?.adaptive_formats ?? []) as unknown as CandidateFormat[];
+    const audioFormats = adaptive.filter((f) => f.has_audio && !f.has_video && Boolean(f.url));
+    if (audioFormats.length === 0) {
+      throw new YouTubeExtractionError(
+        '이 영상에서 추출 가능한 오디오 스트림을 찾지 못했습니다. 아래 내장 플레이어의 탭 오디오 캡처를 이용해 주세요.',
+        403,
+        'YOUTUBE_BLOCKED'
+      );
+    }
 
-      return {
-        videoId,
-        title: info.basic_info?.title || `YouTube (${videoId})`,
-        author: info.basic_info?.author || '',
-        durationSec,
-        mimeType: rawMime,
-        contentLength: chosen.content_length ?? null,
-        streamUrl,
-      };
-    } catch (err) {
-      if (err instanceof YouTubeExtractionError) throw err;
-      lastReason = err instanceof Error ? err.message : String(err);
+    // Prefer compact audio/mp4 (HE-AAC fits ~40-45s into 256KB cleanly and decodes fast in Web Audio API)
+    const mp4Formats = audioFormats.filter((f) => (f.mime_type ?? '').includes('audio/mp4'));
+    const pool = mp4Formats.length > 0 ? mp4Formats : audioFormats;
+    const sortedAsc = [...pool].sort(
+      (a, b) => (a.content_length ?? a.bitrate ?? Infinity) - (b.content_length ?? b.bitrate ?? Infinity)
+    );
+    const chosen = sortedAsc[0];
+
+    const rawMime = (chosen.mime_type ?? 'audio/mp4').split(';')[0].trim();
+
+    return {
+      videoId,
+      title: info.basic_info?.title || `YouTube (${videoId})`,
+      author: info.basic_info?.author || '',
+      durationSec,
+      mimeType: rawMime,
+      contentLength: chosen.content_length ?? null,
+      streamUrl: chosen.url!,
+    };
+  } catch (err) {
+    if (err instanceof YouTubeExtractionError) throw err;
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new YouTubeExtractionError(
+      `유튜브 오디오 정보를 가져오지 못했습니다(${msg}). 아래 내장 플레이어의 '탭 오디오 캡처'를 이용해 주세요.`,
+      403,
+      'YOUTUBE_BLOCKED'
+    );
+  }
+}
+
+/**
+ * Download audio bytes cleanly from the resolved YouTube CDN URL.
+ * Uses full fetch for small tracks (<= 256KB) and falls back cleanly to a 256KB Range fetch
+ * (~40-45s of compact HE-AAC with intact MP4 moov header) when CDN restricts larger single fetches.
+ */
+export async function downloadYouTubeAudioBytes(
+  extracted: ExtractedYouTubeAudio
+): Promise<{ bytes: ArrayBuffer; isPartial: boolean }> {
+  const len = extracted.contentLength;
+
+  if (len && len <= SAFE_CHUNK_BYTES) {
+    const res = await fetch(extracted.streamUrl, {
+      headers: { Range: `bytes=0-${len - 1}` },
+    });
+    if (res.ok || res.status === 206) {
+      const bytes = await res.arrayBuffer();
+      if (bytes.byteLength > 0) return { bytes, isPartial: false };
     }
   }
 
-  throw new YouTubeExtractionError(
-    `유튜브 서버에서 자동 오디오 추출을 제한했습니다(${lastReason || '접근 제한'}). 아래 내장 플레이어에서 재생하며 '탭 오디오 캡처'를 사용하면 바로 채보할 수 있습니다.`,
-    403,
-    'YOUTUBE_BLOCKED'
-  );
+  // Fetch initial 256KB range (YouTube IOS CDN reliably serves 206 Partial Content for <= 256KB)
+  const endByte = len ? Math.min(len - 1, SAFE_CHUNK_BYTES - 1) : SAFE_CHUNK_BYTES - 1;
+  const res = await fetch(extracted.streamUrl, {
+    headers: { Range: `bytes=0-${endByte}` },
+  });
+
+  if (!res.ok && res.status !== 206) {
+    throw new YouTubeExtractionError(
+      `유튜브 오디오 스트림 응답 오류(HTTP ${res.status}). 아래 내장 플레이어의 '탭 오디오 캡처'를 이용해 주세요.`,
+      502,
+      'YOUTUBE_BLOCKED'
+    );
+  }
+
+  const bytes = await res.arrayBuffer();
+  if (bytes.byteLength === 0) {
+    throw new YouTubeExtractionError(
+      '유튜브에서 빈 오디오가 반환되었습니다. 탭 오디오 캡처를 이용해 주세요.',
+      502,
+      'YOUTUBE_BLOCKED'
+    );
+  }
+
+  const isPartial = Boolean(len && bytes.byteLength < len);
+  return { bytes, isPartial };
 }

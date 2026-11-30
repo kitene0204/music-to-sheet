@@ -80,10 +80,15 @@ export const YouTubeInputPanel: React.FC<YouTubeInputPanelProps> = ({
     setShowTabCaptureFallback(false);
     setIsLoading(true);
 
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 10000);
+
     try {
       const response = await fetch(
-        `/api/youtube-audio?url=${encodeURIComponent(urlInput.trim())}`
+        `/api/youtube-audio?url=${encodeURIComponent(urlInput.trim())}`,
+        { signal: controller.signal }
       );
+      window.clearTimeout(timeoutId);
 
       if (!response.ok) {
         let errData: { code?: string; error?: string; title?: string } = {};
@@ -129,10 +134,14 @@ export const YouTubeInputPanel: React.FC<YouTubeInputPanelProps> = ({
       onAudioReady(finalBuffer, title);
       onDone?.();
     } catch (err) {
+      window.clearTimeout(timeoutId);
       console.error('YouTube fetch error:', err);
       setIsLoading(false);
+      const isTimeout = err instanceof DOMException && err.name === 'AbortError';
       setErrorMsg(
-        '유튜브 오디오를 가져오는 중 오류가 발생했습니다. 아래 내장 플레이어의 탭 오디오 캡처를 사용해 보세요.'
+        isTimeout
+          ? '유튜브 응답이 지연되어 중단되었습니다. 아래 내장 플레이어의 탭 오디오 캡처를 사용하면 기다리지 않고 바로 채보할 수 있습니다.'
+          : '유튜브 오디오를 가져오는 중 오류가 발생했습니다. 아래 내장 플레이어의 탭 오디오 캡처를 사용해 보세요.'
       );
       setFallbackTitle(`YouTube (${parsed.videoId})`);
       setShowTabCaptureFallback(true);
