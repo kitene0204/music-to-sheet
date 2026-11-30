@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { FileAudio, Mic, Square, Upload, Sparkles, Music2 } from 'lucide-react';
+import { FileAudio, Mic, Square, Upload, Sparkles, Music2, Youtube, X } from 'lucide-react';
 import { DEMO_SAMPLES, type SampleSpec } from '../engine/samples';
 import { frequencyToMidiFloat, midiToNoteName, midiToSolfegeKo } from '../engine/musicTheory';
+import { YouTubeInputPanel } from './YouTubeInputPanel';
 
 interface InputSourcePanelProps {
   isAnalyzing: boolean;
   onFileSelected: (file: File) => void;
   onRecordedAudio: (buffer: AudioBuffer, title: string) => void;
+  onYouTubeAudio: (buffer: AudioBuffer, title: string) => void;
   onSampleSelected: (sample: SampleSpec) => void;
   compact?: boolean;
 }
@@ -43,11 +45,13 @@ export const InputSourcePanel: React.FC<InputSourcePanelProps> = ({
   isAnalyzing,
   onFileSelected,
   onRecordedAudio,
+  onYouTubeAudio,
   onSampleSelected,
   compact = false,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [showYouTubeModal, setShowYouTubeModal] = useState(false);
 
   // Microphone recording state
   const [isRecording, setIsRecording] = useState(false);
@@ -210,6 +214,16 @@ export const InputSourcePanel: React.FC<InputSourcePanelProps> = ({
           다른 음악 열기
         </button>
 
+        <button
+          type="button"
+          disabled={isAnalyzing || isRecording}
+          onClick={() => setShowYouTubeModal(true)}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-red-500/15 hover:bg-red-500/25 text-red-200 border border-red-500/30 transition disabled:opacity-50 cursor-pointer"
+        >
+          <Youtube className="w-3.5 h-3.5 text-red-400" />
+          유튜브 링크
+        </button>
+
         {!isRecording ? (
           <button
             type="button"
@@ -232,12 +246,42 @@ export const InputSourcePanel: React.FC<InputSourcePanelProps> = ({
         )}
 
         {micError && <span className="text-xs text-rose-400">{micError}</span>}
+
+        {showYouTubeModal && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+            onClick={() => setShowYouTubeModal(false)}
+          >
+            <div
+              className="w-full max-w-2xl rounded-2xl bg-[#181a22] border border-white/12 p-5 sm:p-6 shadow-2xl relative"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                onClick={() => setShowYouTubeModal(false)}
+                aria-label="닫기"
+                className="absolute top-4 right-4 p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+              <YouTubeInputPanel
+                isAnalyzing={isAnalyzing}
+                onAudioReady={onYouTubeAudio}
+                compactModalMode
+                onDone={() => setShowYouTubeModal(false)}
+              />
+            </div>
+          </div>
+        )}
       </div>
     );
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      {/* YouTube URL Input Card */}
+      <YouTubeInputPanel isAnalyzing={isAnalyzing} onAudioReady={onYouTubeAudio} />
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Drop zone */}
         <div

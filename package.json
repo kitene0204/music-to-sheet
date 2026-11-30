@@ -9,10 +9,12 @@
     "preview": "vite preview --port 4173"
   },
   "dependencies": {
+    "@vercel/functions": "^3.12.0",
     "lucide-react": "^0.511.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "vexflow": "^4.2.5"
+    "vexflow": "^4.2.5",
+    "youtubei.js": "^18.3.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.7",

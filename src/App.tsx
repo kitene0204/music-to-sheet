@@ -189,6 +189,22 @@ export default function App() {
     [runAudioTranscription]
   );
 
+  const handleYouTubeAudio = useCallback(
+    (buffer: AudioBuffer, title: string) => {
+      const nextSettings: TranscriptionSettings = {
+        ...DEFAULT_SETTINGS,
+        mode: 'melody',
+        bpm: 'auto',
+        keySignature: 'auto',
+        clefMode: 'auto',
+        sensitivity: 0.6,
+      };
+      setSettings(nextSettings);
+      runAudioTranscription(buffer, title, 'audio', nextSettings);
+    },
+    [runAudioTranscription]
+  );
+
   const handleSampleSelected = useCallback(
     (sample: SampleSpec) => {
       stopPlayback();
@@ -391,6 +407,7 @@ export default function App() {
                 isAnalyzing={isAnalyzing}
                 onFileSelected={handleFileSelected}
                 onRecordedAudio={handleRecordedAudio}
+                onYouTubeAudio={handleYouTubeAudio}
                 onSampleSelected={handleSampleSelected}
                 compact
               />
@@ -449,9 +466,9 @@ export default function App() {
                 </span>
               </h1>
               <p className="text-sm sm:text-base text-zinc-400 leading-relaxed">
-                MP3·WAV·MIDI 파일을 올리거나 마이크로 직접 연주·허밍하세요. 음높이, 템포, 조표,
-                리듬을 자동으로 분석해 오선 악보로 만들고 피아노로 다시 들으며 PDF·MusicXML·MIDI로
-                저장할 수 있습니다.
+                유튜브 링크를 붙여넣거나 MP3·WAV·MIDI 파일을 올리고 마이크로 직접 연주·허밍하세요.
+                음높이, 템포, 조표, 리듬을 자동으로 분석해 오선 악보로 만들고 피아노로 다시 들으며
+                PDF·MusicXML·MIDI로 저장할 수 있습니다.
               </p>
             </div>
 
@@ -459,6 +476,7 @@ export default function App() {
               isAnalyzing={isAnalyzing}
               onFileSelected={handleFileSelected}
               onRecordedAudio={handleRecordedAudio}
+              onYouTubeAudio={handleYouTubeAudio}
               onSampleSelected={handleSampleSelected}
             />
 
