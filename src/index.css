@@ -1,0 +1,61 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'Noto Sans KR', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  }
+}
+
+.font-serif-kr {
+  font-family: 'Noto Serif KR', 'Instrument Serif', Georgia, serif;
+}
+
+.font-display {
+  font-family: 'Instrument Serif', 'Noto Serif KR', Georgia, serif;
+}
+
+/* Interactive & active playback note styling inside VexFlow SVG */
+.sheet-paper svg g.vf-stavenote {
+  transition: filter 80ms ease;
+}
+
+.sheet-paper svg g.vf-stavenote:hover path,
+.sheet-paper svg g.vf-stavenote:hover rect {
+  fill: #b45309 !important;
+  stroke: #b45309 !important;
+}
+
+.sheet-paper svg g.score-note-active path,
+.sheet-paper svg g.score-note-active rect {
+  fill: #d97706 !important;
+  stroke: #d97706 !important;
+}
+
+.sheet-paper svg g.score-note-active {
+  filter: drop-shadow(0 0 4px rgba(217, 119, 6, 0.55));
+}
+
+/* Print / PDF clean engraving stylesheet */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 14mm;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .sheet-paper {
+    background: #ffffff !important;
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    ring: none !important;
+  }
+}
