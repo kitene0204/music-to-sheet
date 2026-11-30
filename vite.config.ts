@@ -4,7 +4,7 @@ import tailwindcss from '@tailwindcss/vite';
 import {
   resolveYouTubeAudio,
   YouTubeExtractionError,
-} from './server/youtubeExtractor';
+} from './api/_youtubeExtractor';
 
 const MAX_DEV_BYTES = 8_000_000;
 

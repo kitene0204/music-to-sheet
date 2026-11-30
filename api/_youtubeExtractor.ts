@@ -25,9 +25,6 @@ export class YouTubeExtractionError extends Error {
   }
 }
 
-/**
- * Extract an 11-character YouTube video ID from any standard YouTube URL or raw ID.
- */
 export function extractYouTubeVideoId(input: string): string | null {
   const trimmed = input.trim();
   if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) {
@@ -65,7 +62,7 @@ export function extractYouTubeVideoId(input: string): string | null {
 }
 
 const MAX_DURATION_SEC = 900; // 15 minutes
-const PREFERRED_MAX_BYTES = 4_200_000; // Stay safely under Vercel's 4.5MB response limit
+const PREFERRED_MAX_BYTES = 4_200_000;
 
 interface CandidateFormat {
   mime_type?: string;
@@ -77,10 +74,6 @@ interface CandidateFormat {
   decipher: (player: unknown) => Promise<string> | string;
 }
 
-/**
- * Resolve metadata and a direct downloadable audio-only URL for a YouTube video.
- * Tries multiple Innertube clients (IOS -> ANDROID -> TV_EMBEDDED -> WEB) for resilience.
- */
 export async function resolveYouTubeAudio(rawInput: string): Promise<ExtractedYouTubeAudio> {
   const videoId = extractYouTubeVideoId(rawInput);
   if (!videoId) {
@@ -121,11 +114,9 @@ export async function resolveYouTubeAudio(rawInput: string): Promise<ExtractedYo
         continue;
       }
 
-      // Prefer audio/mp4 (AAC, universally supported by Web Audio decodeAudioData), then audio/webm
       const mp4Formats = audioFormats.filter((f) => (f.mime_type ?? '').includes('audio/mp4'));
       const pool = mp4Formats.length > 0 ? mp4Formats : audioFormats;
 
-      // Pick highest bitrate that fits cleanly under PREFERRED_MAX_BYTES, else smallest available
       const sortedDesc = [...pool].sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0));
       const underLimit = sortedDesc.find(
         (f) => f.content_length && f.content_length <= PREFERRED_MAX_BYTES

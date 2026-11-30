@@ -2,7 +2,7 @@ import { metric } from '@vercel/functions';
 import {
   resolveYouTubeAudio,
   YouTubeExtractionError,
-} from '../server/youtubeExtractor';
+} from './_youtubeExtractor.js';
 
 const MAX_STREAM_BYTES = 4_300_000; // Keep within Vercel's 4.5 MB response limit
 
